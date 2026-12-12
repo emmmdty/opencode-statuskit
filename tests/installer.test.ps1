@@ -129,7 +129,9 @@ try {
     New-Item -ItemType Directory -Force -Path $cfg8 | Out-Null
     $shellExe = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh" } else { "powershell" }
     & $shellExe -NoProfile -ExecutionPolicy Bypass -File $InstallScript -ConfigDir $cfg8 2>$null 3>$null | Out-Null
-    Assert-True ($LASTEXITCODE -eq 1) "1.18.30 should exit 1, got $LASTEXITCODE"
+    $exitCode = $LASTEXITCODE
+    $global:LASTEXITCODE = 0
+    Assert-True ($exitCode -eq 1) "1.18.30 should exit 1, got $exitCode"
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $cfg8 "plugins\status-title\tui.ts"))) "1.18.30 should not install v2 plugins"
   } finally {
     $env:PATH = $oldPath
