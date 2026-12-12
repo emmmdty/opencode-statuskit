@@ -47,7 +47,7 @@ $StaleEntries = @("./tui-plugins/status-title.js", "./tui-plugins/status-done.ts
 $opencodeCommand = Get-Command opencode -ErrorAction SilentlyContinue
 if ($null -ne $opencodeCommand) {
   $rawVersion = (& opencode --version 2>$null) -join " "
-  if ($rawVersion -match 'v?1\.\d') {
+  if ($rawVersion -match '(?:^|[^\d.])v?(\d+)\.\d+\.\d+' -and $Matches[1] -eq '1') {
     Write-Warning "OpenCode 1.x detected. Native Windows OpenCode 1.x is not supported by this installer."
     Write-Warning "Use WSL and run legacy/opencode-1/install.sh, or upgrade OpenCode to 2.x."
     exit 1
@@ -81,8 +81,12 @@ function Read-JsonFile {
 
 function Update-CliJson {
   param([bool]$WriteTitle)
+  $exists = Test-Path -LiteralPath $CliJson
+  if (-not $exists -and -not $WriteTitle) {
+    return $false
+  }
   $cfg = $null
-  if (Test-Path -LiteralPath $CliJson) {
+  if ($exists) {
     try {
       $cfg = Read-JsonFile $CliJson
     } catch {
@@ -99,6 +103,7 @@ function Update-CliJson {
     $cfg = [pscustomobject]@{}
   }
 
+  $changed = (-not $exists)
   if ($WriteTitle) {
     $terminalProperty = $cfg.PSObject.Properties["terminal"]
     if ($null -eq $terminalProperty -or $null -eq $terminalProperty.Value -or $terminalProperty.Value -isnot [pscustomobject]) {
@@ -108,27 +113,35 @@ function Update-CliJson {
       } else {
         $terminalProperty.Value = $terminal
       }
+      $changed = $true
     } else {
       $terminal = $terminalProperty.Value
     }
     if ($null -eq $terminal.PSObject.Properties["title"]) {
       $terminal | Add-Member -NotePropertyName "title" -NotePropertyValue $false
-    } else {
+      $changed = $true
+    } elseif ($terminal.title -ne $false) {
       $terminal.title = $false
+      $changed = $true
     }
   }
 
   $pluginsProperty = $cfg.PSObject.Properties["plugins"]
-  if ($null -ne $pluginsProperty) {
+  if ($null -ne $pluginsProperty -and $pluginsProperty.Value -is [System.Array]) {
     $items = @($pluginsProperty.Value)
     $next = @($items | Where-Object { $StaleEntries -notcontains $_ })
     if ($next.Count -ne $items.Count) {
+      $changed = $true
       if ($next.Count -eq 0) {
         $cfg.PSObject.Properties.Remove("plugins")
       } else {
         $pluginsProperty.Value = $next
       }
     }
+  }
+
+  if (-not $changed) {
+    return $WriteTitle
   }
 
   if ($null -eq $cfg.PSObject.Properties['$schema']) {

@@ -37,7 +37,7 @@ if command -v node >/dev/null 2>&1; then
         }
       }
       if (!changed) process.exit(0);
-      const tmp = path + ".tmp";
+      const tmp = path + "." + process.pid + ".tmp";
       fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n");
       fs.renameSync(tmp, path);
     ' "$file"; then
@@ -48,13 +48,36 @@ else
   echo "!! node not found; check $CLI_JSON and $TUI_JSON for legacy entries" >&2
 fi
 
+clean_rc_block() {
+  rc="$1"
+  [ -f "$rc" ] || return 1
+  grep -Fqx "# >>> $MARKER >>>" "$rc" || return 1
+  if ! grep -Fqx "# <<< $MARKER <<<" "$rc"; then
+    echo "    skipped malformed env block (missing end marker): $rc" >&2
+    return 1
+  fi
+  TMP=$(mktemp)
+  if awk -v start="# >>> $MARKER >>>" -v end="# <<< $MARKER <<<" '
+    BEGIN { skip = 0; removed = 0 }
+    $0 == start { if (!skip) { skip = 1; next } }
+    $0 == end { if (skip) { skip = 0; removed = 1; next } }
+    !skip { print }
+    END { if (skip || !removed) exit 1 }
+  ' "$rc" > "$TMP"; then
+    # Write through the existing file path to preserve symlinks and permissions.
+    cat "$TMP" > "$rc"
+    rm -f "$TMP"
+    return 0
+  else
+    rm -f "$TMP"
+    echo "    skipped malformed env block (unbalanced markers): $rc" >&2
+    return 1
+  fi
+}
+
 echo "==> removing env blocks from shell rcs"
 for rc in "$HOME/.zshenv" "${ZDOTDIR:-$HOME}/.zshenv" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.config/fish/config.fish" "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"; do
-  [ -f "$rc" ] || continue
-  if grep -q ">>> $MARKER" "$rc"; then
-    TMP=$(mktemp)
-    awk -v m="$MARKER" 'BEGIN{skip=0} $0 ~ ("^# >>> " m " >>>$"){skip=1;next} $0 ~ ("^# <<< " m " <<<$"){skip=0;next} skip==0{print}' "$rc" > "$TMP"
-    mv "$TMP" "$rc"
+  if clean_rc_block "$rc"; then
     echo "    cleaned: $rc"
   fi
 done

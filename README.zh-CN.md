@@ -22,7 +22,7 @@
 | `status-title` | 终端窗口/标签标题显示会话状态：`🟡` 工作中、`🟢` 空闲/完成、`🔴` 需要你。包含子 agent 状态。 | 2.x 用 `terminal.title: false`；1.x 用 `OPENCODE_DISABLE_TERMINAL_TITLE=1` |
 | `status-done` | 回合结束后在输入框信息行右侧显示 `done 12:23`。 | 无 |
 
-当前：OpenCode 2.x 用 **[v2.0.3](https://github.com/emmmdty/opencode-statuskit/releases/tag/v2.0.3)**；OpenCode 1.18.x 用 legacy **1.0.0**（冻结）。
+当前：OpenCode 2.x 用 **[v2.0.4](https://github.com/emmmdty/opencode-statuskit/releases/tag/v2.0.4)**；OpenCode 1.18.x 用 legacy **1.0.0**（冻结）。
 
 ## 安装
 

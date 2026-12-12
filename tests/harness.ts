@@ -1,17 +1,20 @@
-export type EventHandler = (event: { type: string; data: any }) => void
+import { createStore, produce } from "solid-js/store"
+
+export type EventHandler = (event: { type: string; data: any; created?: number }) => void
 
 export interface SessionInfo {
   id: string
   title?: string
   parentID?: string
   location?: { directory?: string }
-  time?: { busy?: number; created?: number; updated?: number }
+  time?: { busy?: number; idle?: number; created?: number; updated?: number }
 }
 
 export interface HarnessOptions {
   route?: any
   sessions?: SessionInfo[]
   directory?: string
+  onSync?: (sessionID: string) => Promise<void> | void
 }
 
 /**
@@ -30,6 +33,7 @@ export function makeHarness(options: HarnessOptions = {}) {
   const messages = new Map<string, any[]>()
   const running = new Set<string>()
   const slots: any[] = []
+  const memoryStores = new Map<string, readonly [any, (mutation: (draft: any) => void) => void]>()
   const directory = options.directory ?? "/tmp/project"
   let route: any = options.route ?? { type: "home" }
 
@@ -39,6 +43,9 @@ export function makeHarness(options: HarnessOptions = {}) {
       time: {},
       ...session,
     })
+  }
+  const removeSession = (id: string) => {
+    sessions.delete(id)
   }
   for (const session of options.sessions ?? []) addSession(session)
 
@@ -89,7 +96,9 @@ export function makeHarness(options: HarnessOptions = {}) {
         family,
         root: (id: string) => family(id)[0] ?? id,
         status: (id: string) => (running.has(id) ? "running" : "idle"),
-        sync: async () => {},
+        sync: async (id: string) => {
+          await options.onSync?.(id)
+        },
         invalidate: () => {},
         cost: () => 0,
         pending: { list: () => [], sync: async () => {}, invalidate: () => {} },
@@ -146,7 +155,14 @@ export function makeHarness(options: HarnessOptions = {}) {
     options: {},
     storage: {
       store: () => [{}, () => {}],
-      memory: () => [{}, () => {}],
+      memory: <Value extends object>(key: string, opts: { readonly initial: Value }) => {
+        const existing = memoryStores.get(key)
+        if (existing) return existing
+        const [state, setState] = createStore<Value>(structuredClone(opts.initial))
+        const entry = [state, (mutation: (draft: Value) => void) => setState(produce(mutation))] as const
+        memoryStores.set(key, entry)
+        return entry
+      },
     },
     keymap: {
       layer: () => () => {},
@@ -158,8 +174,8 @@ export function makeHarness(options: HarnessOptions = {}) {
     client: {},
   }
 
-  function emit(type: string, data: any = {}) {
-    for (const handler of handlers.get(type) ?? []) handler({ type, data })
+  function emit(type: string, data: any = {}, extra: { created?: number } = {}) {
+    for (const handler of handlers.get(type) ?? []) handler({ type, data, ...extra })
   }
 
   return {
@@ -168,6 +184,7 @@ export function makeHarness(options: HarnessOptions = {}) {
     titles,
     slots,
     addSession,
+    removeSession,
     setRoute: (next: any) => {
       route = next
       emit("session.renamed", {})

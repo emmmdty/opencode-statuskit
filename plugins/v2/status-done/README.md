@@ -1,4 +1,4 @@
-# @opencode-status-done
+# opencode-status-done
 
 OpenCode 2 TUI plugin: append the last completion time to the prompt footer.
 

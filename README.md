@@ -22,7 +22,7 @@ Two independently installable plugins:
 | `status-title` | Terminal window/tab title shows session state: `🟡` working, `🟢` idle/done, `🔴` needs attention. Includes subagent state. | `terminal.title: false` on 2.x; `OPENCODE_DISABLE_TERMINAL_TITLE=1` on 1.x |
 | `status-done` | Appends `done 12:23` to the prompt info line after the last turn finishes. | none |
 
-Current: **[v2.0.3](https://github.com/emmmdty/opencode-statuskit/releases/tag/v2.0.3)** for OpenCode 2.x. Legacy line: **1.0.0** for OpenCode 1.18.x, frozen.
+Current: **[v2.0.4](https://github.com/emmmdty/opencode-statuskit/releases/tag/v2.0.4)** for OpenCode 2.x. Legacy line: **1.0.0** for OpenCode 1.18.x, frozen.
 
 ## Install
 

@@ -155,4 +155,39 @@ assert_no_file "$CFG/plugins/status-done/tui.tsx"
 [ "$(json "$CFG/cli.json" keybinds.leader)" = "ctrl+x" ] || fail "uninstall lost keybinds"
 [ "$(json "$CFG/cli.json" plugins)" = '["keep-me"]' ] || fail "uninstall lost unrelated plugin entry"
 
+# 8. --without-title does not create cli.json when absent.
+CFG6="$TMP/c6/opencode"
+mkdir -p "$CFG6"
+OPENCODE_CONFIG_DIR="$CFG6" "$ROOT/install.sh" --without-title > "$TMP/install8.log"
+assert_file "$CFG6/plugins/status-done/tui.tsx"
+assert_no_file "$CFG6/plugins/status-title/tui.ts"
+assert_no_file "$CFG6/cli.json"
+
+# 9. Malformed rc block (missing end marker) is left untouched; symlinks are preserved.
+HOME_SYM="$TMP/home-sym"
+DOTFILES="$TMP/dotfiles"
+CFG7="$TMP/c7/opencode"
+mkdir -p "$HOME_SYM" "$DOTFILES" "$CFG7"
+cat > "$DOTFILES/zshenv" <<'EOF'
+# >>> opencode-statuskit >>>
+export OPENCODE_DISABLE_TERMINAL_TITLE=1
+# <<< opencode-statuskit <<<
+export KEEP_SYMLINK=1
+EOF
+chmod 644 "$DOTFILES/zshenv"
+ln -s "$DOTFILES/zshenv" "$HOME_SYM/.zshenv"
+cat > "$HOME_SYM/.bashrc" <<'EOF'
+# >>> opencode-statuskit >>>
+export OPENCODE_DISABLE_TERMINAL_TITLE=1
+export KEEP_AFTER_UNCLOSED=1
+EOF
+HOME="$HOME_SYM" ZDOTDIR="$HOME_SYM" OPENCODE_CONFIG_DIR="$CFG7" "$ROOT/install.sh" > "$TMP/install9.log" 2>&1
+[ -L "$HOME_SYM/.zshenv" ] || fail "symlinked .zshenv was replaced with a regular file"
+ls -l "$DOTFILES/zshenv" | grep -q '^-rw-r--r--' || fail "symlinked .zshenv permissions changed"
+assert_not_contains "$DOTFILES/zshenv" "opencode-statuskit"
+assert_contains "$DOTFILES/zshenv" "KEEP_SYMLINK=1"
+assert_contains "$HOME_SYM/.bashrc" "KEEP_AFTER_UNCLOSED=1"
+HOME="$HOME_SYM" ZDOTDIR="$HOME_SYM" OPENCODE_CONFIG_DIR="$CFG7" "$ROOT/uninstall.sh" > "$TMP/uninstall9.log" 2>&1
+assert_contains "$HOME_SYM/.bashrc" "KEEP_AFTER_UNCLOSED=1"
+
 echo "installer tests: ok"

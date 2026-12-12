@@ -1,4 +1,4 @@
-# @opencode-status-title
+# opencode-status-title
 
 OpenCode 2 TUI plugin: show the current session state in the terminal title.
 

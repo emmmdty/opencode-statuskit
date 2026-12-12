@@ -1,6 +1,6 @@
 {
   "name": "opencode-status-title",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "OpenCode 2 TUI plugin: show session state in the terminal title (\ud83d\udfe2 idle, \ud83d\udfe1 working, \ud83d\udd34 needs attention)",
   "license": "MIT",
   "author": "emmmdty",
@@ -29,10 +29,8 @@
   "bugs": {
     "url": "https://github.com/emmmdty/opencode-statuskit/issues"
   },
-  "dependencies": {
-    "@opencode/plugin": "^2.2.7"
-  },
   "peerDependencies": {
+    "@opencode/plugin": "^2.2.7",
     "@opentui/core": ">=0.8.1",
     "@opentui/solid": ">=0.8.1",
     "solid-js": ">=1.9.0 <2"

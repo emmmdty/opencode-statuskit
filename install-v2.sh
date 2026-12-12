@@ -53,20 +53,47 @@ remove_legacy() {
 remove_legacy
 
 # V1 injected OPENCODE_DISABLE_TERMINAL_TITLE into shell rcs. V2 ignores that
-# variable and uses cli.json, so remove only the marked block we added.
+# variable and uses cli.json, so remove only a balanced marked block we added.
+clean_rc_block() {
+  rc="$1"
+  [ -f "$rc" ] || return 1
+  grep -Fqx "# >>> $MARKER >>>" "$rc" || return 1
+  if ! grep -Fqx "# <<< $MARKER <<<" "$rc"; then
+    echo "    skipped malformed v1 env block (missing end marker): $rc" >&2
+    return 1
+  fi
+  TMP=$(mktemp)
+  if awk -v start="# >>> $MARKER >>>" -v end="# <<< $MARKER <<<" '
+    BEGIN { skip = 0; removed = 0 }
+    $0 == start { if (!skip) { skip = 1; next } }
+    $0 == end { if (skip) { skip = 0; removed = 1; next } }
+    !skip { print }
+    END { if (skip || !removed) exit 1 }
+  ' "$rc" > "$TMP"; then
+    # Write through the existing file path to preserve symlinks and permissions.
+    cat "$TMP" > "$rc"
+    rm -f "$TMP"
+    return 0
+  else
+    rm -f "$TMP"
+    echo "    skipped malformed v1 env block (unbalanced markers): $rc" >&2
+    return 1
+  fi
+}
+
 remove_legacy_rc_blocks() {
   for rc in "$HOME/.zshenv" "${ZDOTDIR:-$HOME}/.zshenv" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.config/fish/config.fish" "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"; do
-    [ -f "$rc" ] || continue
-    grep -q ">>> $MARKER" "$rc" || continue
-    TMP=$(mktemp)
-    awk -v m="$MARKER" 'BEGIN{skip=0} $0 ~ ("^# >>> " m " >>>$"){skip=1;next} $0 ~ ("^# <<< " m " <<<$"){skip=0;next} skip==0{print}' "$rc" > "$TMP"
-    mv "$TMP" "$rc"
-    echo "    removed obsolete v1 env block: $rc"
+    if clean_rc_block "$rc"; then
+      echo "    removed obsolete v1 env block: $rc"
+    fi
   done
 }
 remove_legacy_rc_blocks
 
 merge_cli_json() {
+  if [ "$WITH_TITLE" -eq 0 ] && [ ! -f "$CLI_JSON" ]; then
+    return 0
+  fi
   if command -v node >/dev/null 2>&1; then
     if node -e '
       const fs = require("fs");
@@ -76,8 +103,10 @@ merge_cli_json() {
         "./tui-plugins/status-title.js",
         "./tui-plugins/status-done.tsx",
       ];
+      const exists = fs.existsSync(path);
+      if (!exists && !writeTitle) process.exit(0);
       let cfg = {};
-      if (fs.existsSync(path)) {
+      if (exists) {
         const raw = fs.readFileSync(path, "utf8");
         try { cfg = JSON.parse(raw); }
         catch {
@@ -90,16 +119,28 @@ merge_cli_json() {
           process.exit(2);
         }
       }
+      let changed = !exists;
       if (writeTitle) {
-        if (!cfg.terminal || typeof cfg.terminal !== "object" || Array.isArray(cfg.terminal)) cfg.terminal = {};
-        cfg.terminal.title = false;
+        if (!cfg.terminal || typeof cfg.terminal !== "object" || Array.isArray(cfg.terminal)) {
+          cfg.terminal = {};
+          changed = true;
+        }
+        if (cfg.terminal.title !== false) {
+          cfg.terminal.title = false;
+          changed = true;
+        }
       }
       if (Array.isArray(cfg.plugins)) {
-        cfg.plugins = cfg.plugins.filter((entry) => !stale.includes(entry));
-        if (cfg.plugins.length === 0) delete cfg.plugins;
+        const next = cfg.plugins.filter((entry) => !stale.includes(entry));
+        if (next.length !== cfg.plugins.length) {
+          changed = true;
+          if (next.length === 0) delete cfg.plugins;
+          else cfg.plugins = next;
+        }
       }
+      if (!changed) process.exit(0);
       if (!cfg.$schema) cfg.$schema = "https://opencode.ai/v2/cli.json";
-      const tmp = path + ".tmp";
+      const tmp = path + "." + process.pid + ".tmp";
       fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n");
       fs.renameSync(tmp, path);
     ' "$CLI_JSON" "$WITH_TITLE" "$PLUGIN_DIR"; then
@@ -127,13 +168,9 @@ merge_cli_json() {
         echo '   - set "terminal": { "title": false } (keep other terminal keys)' >&2
       fi
       echo '   - remove legacy "./tui-plugins/status-*.js(x)" entries if present' >&2
-    else
-      if [ "$WITH_TITLE" -eq 1 ]; then
-        printf '{\n  "$schema": "https://opencode.ai/v2/cli.json",\n  "terminal": {\n    "title": false\n  }\n}\n' > "$CLI_JSON"
-        TITLE_UPDATED=1
-      else
-        printf '{\n  "$schema": "https://opencode.ai/v2/cli.json"\n}\n' > "$CLI_JSON"
-      fi
+    elif [ "$WITH_TITLE" -eq 1 ]; then
+      printf '{\n  "$schema": "https://opencode.ai/v2/cli.json",\n  "terminal": {\n    "title": false\n  }\n}\n' > "$CLI_JSON"
+      TITLE_UPDATED=1
     fi
   fi
 }
@@ -155,7 +192,7 @@ if [ -f "$TUI_JSON" ] && command -v node >/dev/null 2>&1; then
     if (next.length === cfg.plugin.length) process.exit(0);
     if (next.length === 0) delete cfg.plugin;
     else cfg.plugin = next;
-    const tmp = path + ".tmp";
+    const tmp = path + "." + process.pid + ".tmp";
     fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n");
     fs.renameSync(tmp, path);
   ' "$TUI_JSON"

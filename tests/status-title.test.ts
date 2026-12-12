@@ -118,3 +118,52 @@ test("OPENCODE_DISABLE_STATUS_TITLE stops all title writes", async (t) => {
   await flush()
   assert.equal(harness.titles.length, 0)
 })
+
+test("session.sync refreshes the title immediately and releases the sync lock", async (t) => {
+  let syncCalls = 0
+  const harness = makeHarness({
+    directory: "/tmp/my-project",
+    onSync: async (id) => {
+      syncCalls += 1
+      harness.addSession({ id, title: `Synced #${syncCalls}` })
+    },
+  })
+  const dispose = await plugin.setup(harness.context as any)
+  t.after(() => dispose?.())
+
+  harness.setRoute({ type: "session", sessionID: "s-missing" })
+  await flush(80)
+  assert.equal(syncCalls, 1)
+  assert.equal(harness.lastTitle(), "🟢 | Synced #1")
+
+  // Cache miss after invalidation should trigger a fresh sync, not stay stuck.
+  harness.removeSession("s-missing")
+  harness.emit("session.renamed", { sessionID: "s-missing" })
+  await flush(80)
+  assert.equal(syncCalls, 2)
+  assert.equal(harness.lastTitle(), "🟢 | Synced #2")
+})
+
+test("subagent created before host family sync still updates parent title", async (t) => {
+  const harness = await setup(t, { sessions: [{ id: "parent", title: "Parent" }] })
+  harness.setRoute({ type: "session", sessionID: "parent" })
+  harness.emit("session.created", { sessionID: "child-unsynced", parentID: "parent" })
+  harness.emit("session.execution.started", { sessionID: "child-unsynced" })
+  await flush()
+  assert.equal(harness.lastTitle(), "🟡 | Parent")
+})
+
+test("state survives plugin hot reload via context.storage.memory", async (t) => {
+  const harness = makeHarness({ sessions: [{ id: "s1", title: "Reload" }] })
+  const dispose1 = await plugin.setup(harness.context as any)
+  harness.setRoute({ type: "session", sessionID: "s1" })
+  harness.emit("session.execution.failed", { sessionID: "s1" })
+  await flush()
+  assert.equal(harness.lastTitle(), "🔴 | Reload")
+  dispose1?.()
+
+  const dispose2 = await plugin.setup(harness.context as any)
+  t.after(() => dispose2?.())
+  await flush()
+  assert.equal(harness.lastTitle(), "🔴 | Reload")
+})

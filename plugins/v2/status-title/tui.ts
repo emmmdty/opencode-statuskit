@@ -34,33 +34,49 @@ function isDisabled() {
   return Boolean(disabled && disabled !== "0" && disabled.toLowerCase() !== "false")
 }
 
+type TitleMemory = {
+  errored: Record<string, number>
+  retry: Record<string, true>
+  statuses: Record<string, "idle" | "retry" | "busy">
+  parents: Record<string, string>
+}
+
 export default Plugin.define({
   id: "local.status-title",
   setup(context) {
     if (isDisabled()) return
 
-    const errored = new Map<string, number>()
-    const retry = new Set<string>()
-    const statuses = new Map<string, "idle" | "retry" | "busy">()
-    const parents = new Map<string, string>()
+    const [memory, updateMemory] = context.storage.memory<TitleMemory>("state", {
+      initial: {
+        errored: {},
+        retry: {},
+        statuses: {},
+        parents: {},
+      },
+    })
     const syncing = new Set<string>()
     const unsubscribes: Array<() => void> = []
     let disposed = false
     let scheduled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined
+    let timer: ReturnType<typeof setInterval> | undefined
 
     // The host keeps a session family index (root + descendants). Resolve the
     // descendants of one session so a subagent's state can reach its parent.
     function descendants(sessionID: string) {
       const ids = new Set<string>([sessionID])
-      for (const id of context.data.session.family(sessionID) ?? []) {
+      const candidates = new Set<string>([
+        ...(context.data.session.family(sessionID) ?? []),
+        ...Object.keys(memory.parents),
+      ])
+      for (const id of candidates) {
         if (id === sessionID) continue
         let current: string | undefined = id
         const seen = new Set<string>()
         while (current && !seen.has(current)) {
           seen.add(current)
           const parent: string | undefined =
-            context.data.session.get(current)?.parentID ?? parents.get(current)
+            context.data.session.get(current)?.parentID ?? memory.parents[current]
           if (!parent) break
           if (parent === sessionID) {
             ids.add(id)
@@ -72,37 +88,44 @@ export default Plugin.define({
       return [...ids]
     }
 
-    function forget(sessionID: string) {
-      errored.delete(sessionID)
-      retry.delete(sessionID)
-      statuses.delete(sessionID)
+    function forgetDeep(sessionID: string, seen = new Set<string>()) {
+      if (seen.has(sessionID)) return
+      seen.add(sessionID)
       syncing.delete(sessionID)
-    }
-
-    function forgetDeep(sessionID: string) {
-      forget(sessionID)
-      for (const [child, parent] of parents) {
-        if (parent === sessionID) forgetDeep(child)
-      }
-      parents.delete(sessionID)
+      const children = Object.entries(memory.parents)
+        .filter(([, parent]) => parent === sessionID)
+        .map(([child]) => child)
+      updateMemory((draft) => {
+        delete draft.errored[sessionID]
+        delete draft.retry[sessionID]
+        delete draft.statuses[sessionID]
+        delete draft.parents[sessionID]
+      })
+      for (const child of children) forgetDeep(child, seen)
     }
 
     function clearErroredDeep(sessionID: string) {
-      for (const id of descendants(sessionID)) errored.delete(id)
+      const ids = descendants(sessionID)
+      updateMemory((draft) => {
+        for (const id of ids) delete draft.errored[id]
+      })
     }
 
     function clearStaleErroredDeep(sessionID: string, now: number) {
-      for (const id of descendants(sessionID)) {
-        const at = errored.get(id)
-        if (at !== undefined && now - at > IDLE_ERROR_GRACE_MS) errored.delete(id)
-      }
+      const ids = descendants(sessionID)
+      updateMemory((draft) => {
+        for (const id of ids) {
+          const at = draft.errored[id]
+          if (at !== undefined && now - at > IDLE_ERROR_GRACE_MS) delete draft.errored[id]
+        }
+      })
     }
 
     function statusOf(sessionID: string) {
       // The host marks a session running on execution start; raw status events
       // cover retry and any execution event the data store has not seen yet.
       if (context.data.session.status(sessionID) === "running") return "busy"
-      return statuses.get(sessionID) ?? "idle"
+      return memory.statuses[sessionID] ?? "idle"
     }
 
     function hasAttention(sessionID: string) {
@@ -113,10 +136,10 @@ export default Plugin.define({
         if (permissions && permissions.length > 0) return true
         const forms = context.data.session.form.list(id)
         if (forms && forms.length > 0) return true
-        if (retry.has(id) || statusOf(id) === "retry") return true
+        if (memory.retry[id] || statusOf(id) === "retry") return true
         // A historical error is only worth a red title once the subtree has
         // stopped working. While anything is still running, stay yellow.
-        if (!running && errored.has(id) && statusOf(id) !== "busy") return true
+        if (!running && memory.errored[id] !== undefined && statusOf(id) !== "busy") return true
       }
       return false
     }
@@ -133,7 +156,15 @@ export default Plugin.define({
       const info = context.data.session.get(sessionID)
       if (!info && !syncing.has(sessionID)) {
         syncing.add(sessionID)
-        void context.data.session.sync(sessionID).catch(() => syncing.delete(sessionID))
+        void context.data.session
+          .sync(sessionID)
+          .then(() => {
+            if (!disposed) scheduleTitleUpdate()
+          })
+          .catch(() => {})
+          .finally(() => {
+            syncing.delete(sessionID)
+          })
       }
 
       const title = info?.title
@@ -170,21 +201,45 @@ export default Plugin.define({
     function scheduleTitleUpdate() {
       if (scheduled || disposed) return
       scheduled = true
-      setTimeout(() => {
+      debounceTimer = setTimeout(() => {
+        debounceTimer = undefined
         scheduled = false
         setTitle()
       }, 25)
+    }
+
+    function markBusyActivity(sessionID: string) {
+      updateMemory((draft) => {
+        draft.statuses[sessionID] = "busy"
+        delete draft.retry[sessionID]
+      })
+      scheduleTitleUpdate()
+    }
+
+    function markIdle(sessionID: string) {
+      updateMemory((draft) => {
+        draft.statuses[sessionID] = "idle"
+        delete draft.retry[sessionID]
+      })
+      clearStaleErroredDeep(sessionID, Date.now())
+      scheduleTitleUpdate()
     }
 
     function subscribe() {
       unsubscribes.push(
         context.data.on("session.created", (event) => {
           const { sessionID, parentID } = event.data
-          if (parentID) parents.set(sessionID, parentID)
+          if (parentID) {
+            updateMemory((draft) => {
+              draft.parents[sessionID] = parentID
+            })
+          }
           scheduleTitleUpdate()
         }),
         context.data.on("session.forked", (event) => {
-          parents.set(event.data.sessionID, event.data.parentID)
+          updateMemory((draft) => {
+            draft.parents[event.data.sessionID] = event.data.parentID
+          })
           scheduleTitleUpdate()
         }),
         context.data.on("session.renamed", () => scheduleTitleUpdate()),
@@ -194,72 +249,45 @@ export default Plugin.define({
         }),
         context.data.on("session.status", (event) => {
           const { sessionID, status } = event.data
-          statuses.set(sessionID, status.type)
-          retry.delete(sessionID)
-          if (status.type === "retry") retry.add(sessionID)
+          updateMemory((draft) => {
+            draft.statuses[sessionID] = status.type
+            delete draft.retry[sessionID]
+            if (status.type === "retry") draft.retry[sessionID] = true
+          })
           if (status.type === "busy") clearErroredDeep(sessionID)
           if (status.type === "idle") clearStaleErroredDeep(sessionID, Date.now())
           scheduleTitleUpdate()
         }),
         context.data.on("session.retry.scheduled", (event) => {
-          retry.add(event.data.sessionID)
+          updateMemory((draft) => {
+            draft.retry[event.data.sessionID] = true
+          })
           scheduleTitleUpdate()
         }),
         context.data.on("session.execution.started", (event) => {
-          statuses.set(event.data.sessionID, "busy")
-          retry.delete(event.data.sessionID)
+          updateMemory((draft) => {
+            draft.statuses[event.data.sessionID] = "busy"
+            delete draft.retry[event.data.sessionID]
+          })
           clearErroredDeep(event.data.sessionID)
           scheduleTitleUpdate()
         }),
-        context.data.on("session.step.started", (event) => {
-          statuses.set(event.data.sessionID, "busy")
-          retry.delete(event.data.sessionID)
-          scheduleTitleUpdate()
-        }),
-        context.data.on("session.reasoning.started", (event) => {
-          statuses.set(event.data.sessionID, "busy")
-          retry.delete(event.data.sessionID)
-          scheduleTitleUpdate()
-        }),
-        context.data.on("session.text.started", (event) => {
-          statuses.set(event.data.sessionID, "busy")
-          retry.delete(event.data.sessionID)
-          scheduleTitleUpdate()
-        }),
-        context.data.on("session.tool.called", (event) => {
-          statuses.set(event.data.sessionID, "busy")
-          retry.delete(event.data.sessionID)
-          scheduleTitleUpdate()
-        }),
-        context.data.on("session.compaction.started", (event) => {
-          statuses.set(event.data.sessionID, "busy")
-          retry.delete(event.data.sessionID)
-          scheduleTitleUpdate()
-        }),
-        context.data.on("session.execution.succeeded", (event) => {
-          statuses.set(event.data.sessionID, "idle")
-          retry.delete(event.data.sessionID)
-          clearStaleErroredDeep(event.data.sessionID, Date.now())
-          scheduleTitleUpdate()
-        }),
+        context.data.on("session.step.started", (event) => markBusyActivity(event.data.sessionID)),
+        context.data.on("session.reasoning.started", (event) => markBusyActivity(event.data.sessionID)),
+        context.data.on("session.text.started", (event) => markBusyActivity(event.data.sessionID)),
+        context.data.on("session.tool.called", (event) => markBusyActivity(event.data.sessionID)),
+        context.data.on("session.compaction.started", (event) => markBusyActivity(event.data.sessionID)),
+        context.data.on("session.execution.succeeded", (event) => markIdle(event.data.sessionID)),
         context.data.on("session.execution.failed", (event) => {
-          statuses.set(event.data.sessionID, "idle")
-          retry.delete(event.data.sessionID)
-          errored.set(event.data.sessionID, Date.now())
+          updateMemory((draft) => {
+            draft.statuses[event.data.sessionID] = "idle"
+            delete draft.retry[event.data.sessionID]
+            draft.errored[event.data.sessionID] = Date.now()
+          })
           scheduleTitleUpdate()
         }),
-        context.data.on("session.execution.interrupted", (event) => {
-          statuses.set(event.data.sessionID, "idle")
-          retry.delete(event.data.sessionID)
-          clearStaleErroredDeep(event.data.sessionID, Date.now())
-          scheduleTitleUpdate()
-        }),
-        context.data.on("session.idle", (event) => {
-          statuses.set(event.data.sessionID, "idle")
-          retry.delete(event.data.sessionID)
-          clearStaleErroredDeep(event.data.sessionID, Date.now())
-          scheduleTitleUpdate()
-        }),
+        context.data.on("session.execution.interrupted", (event) => markIdle(event.data.sessionID)),
+        context.data.on("session.idle", (event) => markIdle(event.data.sessionID)),
         context.data.on("permission.asked", () => scheduleTitleUpdate()),
         context.data.on("permission.replied", () => scheduleTitleUpdate()),
         context.data.on("form.created", () => scheduleTitleUpdate()),
@@ -274,6 +302,7 @@ export default Plugin.define({
 
     return () => {
       disposed = true
+      if (debounceTimer) clearTimeout(debounceTimer)
       if (timer) clearInterval(timer)
       for (const unsubscribe of unsubscribes.splice(0)) unsubscribe()
     }

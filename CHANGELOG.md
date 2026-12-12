@@ -2,6 +2,25 @@
 
 All notable changes to opencode-statuskit.
 
+## 2.0.4 - 2026-12-12
+
+Reliability and installer bugfix release for OpenCode 2.x. The legacy 1.x line is unchanged (frozen at 1.0.0).
+
+### Changed
+
+- `status-title` and `status-done` now keep ephemeral session state in `context.storage.memory`, preserving state across plugin hot reloads.
+- `status-done` now prefers server `event.created` timestamps and `info.time.idle` before falling back to scanning projected `idle` messages, avoiding client/server clock skew.
+- Moved `@opencode/plugin` from `dependencies` to `peerDependencies` in both v2 plugin package manifests, matching the zero-runtime-dependency rule.
+
+### Fixed
+
+- `install.ps1`: fixed OpenCode 1.x version detection regex (`v?1\.\d`) that misclassified OpenCode 2.1.x / 2.11.x / 2.21.x as 1.x and aborted installation.
+- `status-done`: moved `input.sessionID` lookup inside `<Show>` so mounting with an empty `sessionID` or switching sessions within the same prompt instance stays reactive.
+- `status-title`: release `syncing` entries in `.finally()` and trigger a title refresh when `session.sync()` completes; include cached `parents` entries in `descendants()` and clear pending debounce timers on dispose.
+- `install-v2.sh` / `uninstall.sh`: require balanced start/end markers before removing legacy shell rc blocks and write through the target path to preserve symlinks and permissions.
+- `install-v2.sh` / `install.ps1`: `--without-title` / `-WithoutTitle` no longer creates an empty `cli.json` when absent, avoiding interference with OpenCode 2's first-run `tui.json` migration.
+- Fixed stray `@` prefix in the v2 sub-package README headings.
+
 ## 2.0.3 - 2026-11-17
 
 Adds the OpenCode 1.18.x legacy line. The 2.x plugin behavior is unchanged from 2.0.2.

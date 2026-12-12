@@ -97,6 +97,44 @@ try {
   Assert-True ($json1.keybinds.leader -eq "ctrl+x") "uninstall lost keybinds"
   Assert-True (($json1.plugins -join ",") -eq "keep-me") "uninstall lost unrelated plugin entry"
 
+  # 7. -WithoutTitle does not create cli.json when absent.
+  $cfg5 = Join-Path $Tmp "c5\opencode"
+  New-Item -ItemType Directory -Force -Path $cfg5 | Out-Null
+  & $InstallScript -ConfigDir $cfg5 -WithoutTitle 3>$null | Out-Null
+  Assert-True (Test-Path -LiteralPath (Join-Path $cfg5 "plugins\status-done\tui.tsx")) "done plugin missing with -WithoutTitle and no cli.json"
+  Assert-True (-not (Test-Path -LiteralPath (Join-Path $cfg5 "cli.json"))) "-WithoutTitle created cli.json when absent"
+
+  # 8. OpenCode version detection allows 2.1.0 / 2.21.3 and blocks 1.18.30.
+  $fakeBin = Join-Path $Tmp "fake-bin"
+  New-Item -ItemType Directory -Force -Path $fakeBin | Out-Null
+  $fakeOpencode = Join-Path $fakeBin "opencode.cmd"
+  $oldPath = $env:PATH
+  try {
+    $env:PATH = "$fakeBin;$oldPath"
+
+    Set-Content -LiteralPath $fakeOpencode -Value "@echo off`r`necho opencode 2.1.0"
+    $cfg6 = Join-Path $Tmp "c6\opencode"
+    New-Item -ItemType Directory -Force -Path $cfg6 | Out-Null
+    & $InstallScript -ConfigDir $cfg6 3>$null | Out-Null
+    Assert-True (Test-Path -LiteralPath (Join-Path $cfg6 "plugins\status-title\tui.ts")) "2.1.0 was falsely rejected as 1.x"
+
+    Set-Content -LiteralPath $fakeOpencode -Value "@echo off`r`necho opencode 2.21.3"
+    $cfg7 = Join-Path $Tmp "c7\opencode"
+    New-Item -ItemType Directory -Force -Path $cfg7 | Out-Null
+    & $InstallScript -ConfigDir $cfg7 3>$null | Out-Null
+    Assert-True (Test-Path -LiteralPath (Join-Path $cfg7 "plugins\status-title\tui.ts")) "2.21.3 was falsely rejected as 1.x"
+
+    Set-Content -LiteralPath $fakeOpencode -Value "@echo off`r`necho opencode v1.18.30"
+    $cfg8 = Join-Path $Tmp "c8\opencode"
+    New-Item -ItemType Directory -Force -Path $cfg8 | Out-Null
+    $shellExe = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh" } else { "powershell" }
+    & $shellExe -NoProfile -ExecutionPolicy Bypass -File $InstallScript -ConfigDir $cfg8 2>$null 3>$null | Out-Null
+    Assert-True ($LASTEXITCODE -eq 1) "1.18.30 should exit 1, got $LASTEXITCODE"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $cfg8 "plugins\status-title\tui.ts"))) "1.18.30 should not install v2 plugins"
+  } finally {
+    $env:PATH = $oldPath
+  }
+
   Write-Host "PowerShell installer tests: ok"
 } finally {
   if (Test-Path -LiteralPath $Tmp) {
