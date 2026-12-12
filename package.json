@@ -28,6 +28,7 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "test:installer": "sh tests/installer.test.sh && sh tests/installer-legacy.test.sh",
+    "check": "node scripts/check.mjs",
     "smoke": "sh tests/smoke.sh"
   },
   "devDependencies": {

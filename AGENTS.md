@@ -8,10 +8,11 @@ installers boring.
 
 ```sh
 npm install
+npm run check            # pre-push check: manifests/lockfile, sh -n, tests, typecheck, Unix + PowerShell (on Windows/WSL)
 npm test
 npm run typecheck
 npm run test:installer
-npm run smoke        # Linux, needs opencode and script(1)
+npm run smoke            # Linux, needs opencode and script(1)
 ```
 
 On Windows:
@@ -32,8 +33,8 @@ pwsh -File .\tests\installer.test.ps1
   by OpenCode; `solid-js` and `@opentui/*` are peers.
 - A plugin slot must return JSX or `null`, never a bare string.
 - Update `CHANGELOG.md` and `docs/releases/<tag>.md` for every release.
-- Run `npm test`, `npm run typecheck`, and `npm run test:installer` before
-  committing a release change.
+- Run `npm run check` before pushing or committing a release change (on WSL/Windows this also runs `tests/installer.test.ps1` in PowerShell 5.1 and 7).
+- When modifying `.ps1` scripts or CI workflows from a host that cannot run PowerShell tests locally, push to a branch/PR and confirm CI passes before merging to `main`.
 
 ## Layout
 
